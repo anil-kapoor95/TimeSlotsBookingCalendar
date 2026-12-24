@@ -662,7 +662,13 @@ class pjFrontEnd extends pjFront
 			
 			$post = $this->_post->raw();
 			
-			/* Client section */
+			/* Client section
+			 * Security: the e-mail address typed into the booking form is NEVER proof of identity.
+			 *  - logged in customer  -> the booking is stored on his own account (session is only refreshed, he is already logged in)
+			 *  - guest, new e-mail   -> a new customer account is created (no session is opened)
+			 *  - guest, e-mail of an existing account -> the booking is attached to that account, but the account is NOT modified
+			 *    and NO session is created. Access to the account / booking history needs the e-mail + password login.
+			 */
 			$is_new_client = false;
 			$update_client = false;
 			$pjClientModel = pjClientModel::factory();
@@ -694,7 +700,12 @@ class pjFrontEnd extends pjFront
 			            $data['client_id'] = $response['client_id'];
 			        }
 			    }else{
-			        $update_client = true;
+			        # existing account + visitor is not authenticated as that account: link only, never modify, never log in
+			        $existing_client = $pjClientModel->reset()->where('foreign_id', $client_by_email['id'])->findAll()->getDataIndex(0);
+			        if(!empty($existing_client))
+			        {
+			            $data['client_id'] = $existing_client['id'];
+			        }
 			    }
 			}else{
 			    $client = $pjClientModel->reset()->where('foreign_id', $this->getClientId())->findAll()->getDataIndex(0);
@@ -702,42 +713,30 @@ class pjFrontEnd extends pjFront
 			}
 			if($update_client == true)
 			{
+			    # only reachable for a visitor who is logged in: it is always HIS OWN account that is updated
+			    $foreign_id = (int) $this->getClientId();
 			    $c_data = array();
 			    $auth_data = array();
-			    if (isset($FORM['customer_address_1']) ) {
-			    	$c_data['customer_address_1'] = $FORM['customer_address_1'];	
+			    foreach (array('customer_address_1', 'customer_address_2', 'customer_country', 'customer_city', 'customer_state', 'customer_zip', 'customer_notes') as $f)
+			    {
+			        if (isset($FORM[$f]))
+			        {
+			            $c_data[$f] = $FORM[$f];
+			        }
 			    }
-			    if (isset($FORM['customer_address_2'])) {
-			    	$c_data['customer_address_2'] = $FORM['customer_address_2'];	
-			    }
-			    if (isset($FORM['customer_country'])) {
-			    	$c_data['customer_country'] = $FORM['customer_country'];	
-			    }
-			    if (isset($FORM['customer_city'])) {
-			    	$c_data['customer_city'] = $FORM['customer_city'];	
-			    }
-			    if (isset($FORM['customer_state'])) {
-			    	$c_data['customer_state'] = $FORM['customer_state'];	
-			    }
-			    if (isset($FORM['customer_zip'])) {
-			    	$c_data['customer_zip'] = $FORM['customer_zip'];	
-			    }
-			    if (isset($FORM['customer_notes'])) {
-			    	$c_data['customer_notes'] = $FORM['customer_notes'];	
-			    }			    
 			    if (isset($FORM['customer_name']) && !empty($FORM['customer_name'])) {
 			    	$auth_data['name'] = $FORM['customer_name'];
 			    }
 			    if (isset($FORM['customer_email']) && !empty($FORM['customer_email'])) {
-			    	$auth_data['email'] = $FORM['customer_email'];
+			        # the account e-mail may only change to an address that no other customer account uses
+			        $in_use = pjAuthUserModel::factory()->where('t1.role_id', 3)->where('t1.email', $FORM['customer_email'])->where('t1.id !=', $foreign_id)->findCount()->getData();
+			        if ((int) $in_use === 0)
+			        {
+			            $auth_data['email'] = $FORM['customer_email'];
+			        }
 			    }
 			    if (isset($FORM['customer_phone'])) {
 			    	$auth_data['phone'] = $FORM['customer_phone'];
-			    }
-			    $foreign_id = $this->getClientId();
-			    if(isset($client_by_email))
-			    {
-			        $foreign_id = $client_by_email['id'];
 			    }
 			    if(!empty($auth_data))
 			    {
@@ -747,6 +746,7 @@ class pjFrontEnd extends pjFront
 			    	$pjClientModel->reset()->where('foreign_id', $foreign_id)->limit(1)->modifyAll($c_data);
 			    }
 			    $client = $pjClientModel->reset()->where('foreign_id', $foreign_id)->findAll()->getDataIndex(0);
+			    # refresh the data of the EXISTING session of this customer (no new login is ever created here)
 			    pjFrontClient::init(array('id' => $foreign_id))->setClientSession();
 			    $data['client_id'] = $client['id'];
 			}

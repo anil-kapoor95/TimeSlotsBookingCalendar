@@ -454,11 +454,39 @@ class pjFrontPublic extends pjFront
 	    {
 	        if(self::isPost() && $this->_post->check('ts_profile'))
 	        {
+	            # only a logged in customer can edit a profile, and only HIS OWN: the posted foreign_id is ignored
+	            if (!$this->isFrontLogged())
+	            {
+	                pjAppController::jsonResponse(array('status' => 'ERR', 'code' => 100, 'text' => ''));
+	            }
 	            $pjClientModel = pjClientModel::factory();
-	            $foreign_id = $this->_post->toInt('foreign_id');
+	            $foreign_id = (int) $this->getClientId();
 	            $client = $pjClientModel->where('foreign_id', $foreign_id)->findAll()->getDataIndex(0);
+	            if (empty($client))
+	            {
+	                pjAppController::jsonResponse(array('status' => 'ERR', 'code' => 100, 'text' => ''));
+	            }
 	            $post = $this->_post->raw();
-	            $pjClientModel->reset()->where('id', $client['id'])->limit(1)->modifyAll($post);
+	            if (isset($post['customer_email']) && $post['customer_email'] !== '')
+	            {
+	                $in_use = pjAuthUserModel::factory()->where('t1.role_id', 3)->where('t1.email', $post['customer_email'])->where('t1.id !=', $foreign_id)->findCount()->getData();
+	                if ((int) $in_use > 0)
+	                {
+	                    pjAppController::jsonResponse(array('status' => 'ERR', 'code' => 101, 'text' => ''));
+	                }
+	            }
+	            $c_data = array();
+	            foreach (array('customer_title', 'customer_company', 'customer_address_1', 'customer_address_2', 'customer_country', 'customer_state', 'customer_city', 'customer_zip', 'customer_notes') as $f)
+	            {
+	                if (isset($post[$f]))
+	                {
+	                    $c_data[$f] = $post[$f];
+	                }
+	            }
+	            if (!empty($c_data))
+	            {
+	                $pjClientModel->reset()->where('id', $client['id'])->limit(1)->modifyAll($c_data);
+	            }
 	            $data = array();
 	            $data['email'] = isset($post['customer_email']) ? $post['customer_email'] : ":NULL";
 	            $data['password'] = isset($post['customer_password']) ? $post['customer_password'] : ":NULL";
